@@ -14,10 +14,11 @@ import java.util.Date;
 import java.util.Locale;
 
 /**
- * Writes any uncaught crash to app-external storage so the exact stack
- * trace survives the process death and can be shown again on the next
- * launch. No PC, no adb, no Shizuku needed. Chains to the previous
- * handler so the system crash dialog still appears.
+ * Records both uncaught crashes AND caught-but-serious errors to
+ * app-external storage so the exact stack trace survives process death
+ * and can be shown again on the next launch. No PC, no adb, no Shizuku
+ * needed. Uncaught handler chains to the previous handler so the
+ * system crash dialog still appears.
  */
 public final class CrashReporter {
 
@@ -35,7 +36,8 @@ public final class CrashReporter {
                     public void uncaughtException(
                             Thread thread, Throwable throwable) {
                         try {
-                            write(app, thread, throwable);
+                            write(app, "UNCAUGHT on " + thread.getName(),
+                                    throwable);
                         } catch (Throwable ignored) { }
                         if (previous != null) {
                             previous.uncaughtException(thread, throwable);
@@ -44,7 +46,36 @@ public final class CrashReporter {
                 });
     }
 
-    private static void write(Context app, Thread thread, Throwable t) {
+    /**
+     * Manual record for exceptions that are caught in code but still
+     * mean the feature failed. This is what surfaces silent panel
+     * shutdowns that never reach the uncaught handler.
+     */
+    public static void record(String where, Throwable t) {
+        try {
+            Context app = AppHolder.get();
+            if (app != null) {
+                write(app, "CAUGHT at " + where, t);
+            }
+        } catch (Throwable ignored) { }
+    }
+
+    /** Set once from Application.onCreate so record() always works. */
+    public static final class AppHolder {
+        private static volatile Context appContext;
+
+        public static void set(Context ctx) {
+            appContext = ctx.getApplicationContext();
+        }
+
+        static Context get() {
+            return appContext;
+        }
+
+        private AppHolder() { }
+    }
+
+    private static void write(Context app, String header, Throwable t) {
         File dir = app.getExternalFilesDir(null);
         if (dir == null) dir = app.getFilesDir();
         if (dir == null) return;
@@ -53,7 +84,10 @@ public final class CrashReporter {
         PrintWriter pw = new PrintWriter(sw);
         pw.println("TIME: " + new SimpleDateFormat(
                 "yyyy-MM-dd HH:mm:ss", Locale.US).format(new Date()));
-        pw.println("THREAD: " + thread.getName());
+        pw.println("SOURCE: " + header);
+        pw.println("EXCEPTION: "
+                + t.getClass().getName()
+                + (t.getMessage() != null ? (": " + t.getMessage()) : ""));
         pw.println("STACK:");
         t.printStackTrace(pw);
         pw.close();
@@ -111,4 +145,4 @@ public final class CrashReporter {
         if (dir == null) return null;
         return new File(dir, FILE_NAME);
     }
-  }
+    }
