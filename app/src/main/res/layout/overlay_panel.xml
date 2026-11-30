@@ -52,7 +52,9 @@
         android:layout_marginBottom="10dp"
         android:background="#33FFFFFF" />
 
-    <androidx.appcompat.widget.SwitchCompat
+    <!-- Framework Switch: null-safe in service-inflated overlay windows,
+         unlike appcompat SwitchCompat which can NPE in onMeasure here. -->
+    <Switch
         android:id="@+id/swCrosshair"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
@@ -60,9 +62,11 @@
         android:paddingBottom="6dp"
         android:text="Custom Crosshair"
         android:textColor="#F5F5F5"
-        android:textSize="13sp" />
+        android:textSize="13sp"
+        android:thumbTint="#DC143C"
+        android:trackTint="#33FFFFFF" />
 
-    <androidx.appcompat.widget.SwitchCompat
+    <Switch
         android:id="@+id/swFov"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
@@ -70,9 +74,11 @@
         android:paddingBottom="6dp"
         android:text="FOV Circle"
         android:textColor="#F5F5F5"
-        android:textSize="13sp" />
+        android:textSize="13sp"
+        android:thumbTint="#00E5FF"
+        android:trackTint="#33FFFFFF" />
 
-    <androidx.appcompat.widget.SwitchCompat
+    <Switch
         android:id="@+id/swHud"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
@@ -80,9 +86,11 @@
         android:paddingBottom="6dp"
         android:text="Device HUD"
         android:textColor="#F5F5F5"
-        android:textSize="13sp" />
+        android:textSize="13sp"
+        android:thumbTint="#2ECC71"
+        android:trackTint="#33FFFFFF" />
 
-    <androidx.appcompat.widget.SwitchCompat
+    <Switch
         android:id="@+id/swEsp"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
@@ -91,6 +99,8 @@
         android:text="Screen ESP"
         android:textColor="#F5F5F5"
         android:textSize="13sp"
+        android:thumbTint="#DC143C"
+        android:trackTint="#33FFFFFF"
         android:visibility="gone" />
 
     <TextView
