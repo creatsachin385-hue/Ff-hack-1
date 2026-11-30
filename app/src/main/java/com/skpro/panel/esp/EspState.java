@@ -1,27 +1,21 @@
 package com.skpro.panel.esp;
 
 /**
- * Lifecycle state for every ESP engine and per-feature component.
- * The UI must render this honestly: a feature that is not SCANNING is
- * never drawn as active, and UNAVAILABLE always carries a reason.
+ * Per-feature engine state machine. Every ESP engine reports one of
+ * these states at all times; the UI is required to render the state
+ * honestly — a FAILED or UNAVAILABLE engine is never drawn as active.
  */
 public enum EspState {
-    /** Idle, dependencies satisfied, ready to start. */
-    READY,
-    /** Running and producing fresh results. */
-    SCANNING,
-    /** Running but with reduced confidence or stale data. */
-    DEGRADED,
-    /** Start or runtime failure — the engine detail carries the reason. */
-    FAILED,
-    /** Dependencies missing (module absent, permission refused). */
-    UNAVAILABLE;
 
-    public boolean isActive() {
-        return this == SCANNING || this == DEGRADED;
-    }
+    READY("engine running"),
+    SCANNING("acquiring capture / scanning memory"),
+    DEGRADED("running with reduced quality"),
+    FAILED("start failed"),
+    UNAVAILABLE("not available on this device or tier");
 
-    public boolean isUsable() {
-        return this == READY || this == SCANNING || this == DEGRADED;
+    public final String defaultReason;
+
+    EspState(String defaultReason) {
+        this.defaultReason = defaultReason;
     }
 }
