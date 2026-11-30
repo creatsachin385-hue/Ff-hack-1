@@ -39,6 +39,7 @@ import com.skpro.panel.ui.CrosshairView;
 import com.skpro.panel.ui.FovCircleView;
 import com.skpro.panel.ui.PerformanceHud;
 import com.skpro.panel.ui.ThemeManager;
+import com.skpro.panel.util.CrashReporter;
 
 /**
  * Owns every TYPE_APPLICATION_OVERLAY window the panel shows: the
@@ -46,10 +47,9 @@ import com.skpro.panel.ui.ThemeManager;
  * device-only performance HUD. Reads all state from SettingsRepository
  * so toggles and drag position survive process death.
  *
- * The ESP window is intentionally NOT created here yet — it lands with
- * the esp package (Chunk 3) once a real renderer exists behind it.
- * Until then the ESP switch stays hidden so the UI never advertises a
- * feature that cannot run.
+ * Failures are never silent: every caught exception is written to the
+ * crash file via CrashReporter.record and mirrored into lastError,
+ * which MainActivity renders as a persistent red status line.
  */
 public final class OverlayService extends Service {
 
@@ -61,6 +61,9 @@ public final class OverlayService extends Service {
     private static final int NOTIF_ID = 1001;
 
     private static volatile boolean running = false;
+
+    /** Last build failure description, rendered by MainActivity. */
+    public static volatile String lastError = null;
 
     private WindowManager wm;
     private SettingsRepository settings;
@@ -226,6 +229,7 @@ public final class OverlayService extends Service {
      */
     private void attemptAutoGrantThenBuild() {
         if (!PermissionAutoGrant.canAutoGrant(this)) {
+            setFailure("no overlay permission and no Shizuku to auto-grant");
             Toast.makeText(this,
                     "Overlay permission missing — open the app to grant it",
                     Toast.LENGTH_LONG).show();
@@ -238,14 +242,29 @@ public final class OverlayService extends Service {
         new Thread(new Runnable() {
             @Override
             public void run() {
-                final boolean ok = PermissionAutoGrant.grantOverlay(
-                        OverlayService.this);
+                boolean ok = false;
+                Exception err = null;
+                try {
+                    ok = PermissionAutoGrant.grantOverlay(OverlayService.this);
+                } catch (Exception e) {
+                    err = e;
+                }
+                final boolean fOk = ok;
+                final Exception fErr = err;
                 mainHandler.post(new Runnable() {
                     @Override
                     public void run() {
-                        if (ok) {
+                        if (fOk) {
                             buildWindows();
                         } else {
+                            if (fErr != null) {
+                                CrashReporter.record(
+                                        "OverlayService.autoGrant", fErr);
+                            }
+                            setFailure("Shizuku auto-grant failed"
+                                    + (fErr != null
+                                        ? (": " + fErr.getClass().getSimpleName())
+                                        : ""));
                             Toast.makeText(OverlayService.this,
                                     "Auto-grant failed — grant manually",
                                     Toast.LENGTH_LONG).show();
@@ -258,13 +277,29 @@ public final class OverlayService extends Service {
     }
 
     private void buildWindows() {
-        buildPanel();
-        buildCrosshair();
-        buildFov();
-        buildHud();
-        windowsBuilt = true;
-        refreshTierBadge();
-        applyAllToggles();
+        try {
+            buildPanel();
+            buildCrosshair();
+            buildFov();
+            buildHud();
+            windowsBuilt = true;
+            lastError = null;
+            refreshTierBadge();
+            applyAllToggles();
+        } catch (Throwable t) {
+            CrashReporter.record("OverlayService.buildWindows", t);
+            setFailure(t.getClass().getSimpleName()
+                    + (t.getMessage() != null
+                        ? (": " + t.getMessage()) : ""));
+            Toast.makeText(this,
+                    "Panel error: " + lastError, Toast.LENGTH_LONG).show();
+            removeAllWindows();
+            stopServiceGracefully();
+        }
+    }
+
+    private static void setFailure(String msg) {
+        lastError = msg;
     }
 
     private void stopServiceGracefully() {
