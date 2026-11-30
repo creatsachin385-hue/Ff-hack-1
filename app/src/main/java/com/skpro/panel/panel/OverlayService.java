@@ -20,6 +20,7 @@ import android.view.LayoutInflater;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.WindowManager;
+import android.widget.CompoundButton;
 import android.widget.Toast;
 
 import androidx.appcompat.widget.SwitchCompat;
@@ -76,7 +77,6 @@ public final class OverlayService extends Service {
     private WindowManager.LayoutParams hudParams;
 
     private boolean windowsBuilt = false;
-    private boolean panelAttached = false;
 
     // drag bookkeeping
     private int dragStartX;
@@ -278,7 +278,6 @@ public final class OverlayService extends Service {
         removeIfAttached(crosshairView);
         removeIfAttached(fovView);
         removeIfAttached(hudView);
-        panelAttached = false;
         windowsBuilt = false;
     }
 
@@ -321,7 +320,6 @@ public final class OverlayService extends Service {
         panelParams.y = settings.getInt(PrefsKeys.PANEL_Y, 160);
 
         wm.addView(panelView, panelParams);
-        panelAttached = true;
 
         View header = panelView.findViewById(R.id.panelHeader);
         header.setOnTouchListener(new View.OnTouchListener() {
@@ -379,14 +377,14 @@ public final class OverlayService extends Service {
     }
 
     private void bindSwitch(SwitchCompat s, String key, boolean def,
-                            Runnable onChange) {
+                            final Runnable onChange) {
         s.setOnCheckedChangeListener(null);
         s.setChecked(settings.getBoolean(key, def));
         s.setOnCheckedChangeListener(
-                new SwitchCompat.OnCheckedChangeListener() {
+                new CompoundButton.OnCheckedChangeListener() {
                     @Override
                     public void onCheckedChanged(
-                            SwitchCompat b, boolean isChecked) {
+                            CompoundButton buttonView, boolean isChecked) {
                         settings.setBoolean(key, isChecked);
                         onChange.run();
                     }
@@ -406,7 +404,6 @@ public final class OverlayService extends Service {
         if (panelView != null && panelView.getParent() != null) {
             wm.removeView(panelView);
         }
-        panelAttached = false;
     }
 
     private void clampPanel() {
@@ -520,4 +517,4 @@ public final class OverlayService extends Service {
         applyFovWindow();
         applyHudWindow();
     }
-}
+    }
