@@ -15,15 +15,16 @@ import android.os.Handler;
 import android.os.IBinder;
 import android.os.Looper;
 import android.provider.Settings;
+import android.view.ContextThemeWrapper;
 import android.view.Gravity;
 import android.view.LayoutInflater;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.WindowManager;
 import android.widget.CompoundButton;
+import android.widget.Switch;
 import android.widget.Toast;
 
-import androidx.appcompat.widget.SwitchCompat;
 import androidx.core.app.NotificationCompat;
 import androidx.core.content.ContextCompat;
 
@@ -47,9 +48,12 @@ import com.skpro.panel.util.CrashReporter;
  * device-only performance HUD. Reads all state from SettingsRepository
  * so toggles and drag position survive process death.
  *
- * Failures are never silent: every caught exception is written to the
- * crash file via CrashReporter.record and mirrored into lastError,
- * which MainActivity renders as a persistent red status line.
+ * Overlay layouts are inflated through an explicitly themed context and
+ * use only framework widgets plus our custom views: appcompat widgets
+ * like SwitchCompat crash in onMeasure when inflated from a service
+ * context without the AppCompat view factory (documented StaticLayout
+ * NPE). Failures are never silent — every caught exception goes to
+ * CrashReporter.record and lastError for MainActivity to render.
  */
 public final class OverlayService extends Service {
 
@@ -210,6 +214,12 @@ public final class OverlayService extends Service {
     // Window lifecycle
     // ------------------------------------------------------------------
 
+    /** Themed inflater: service context + our AppCompat theme wrapper. */
+    private LayoutInflater getOverlayInflater() {
+        return LayoutInflater.from(
+                new ContextThemeWrapper(this, R.style.Theme_SkPro));
+    }
+
     private void ensureWindows() {
         if (windowsBuilt) {
             refreshTierBadge();
@@ -341,7 +351,7 @@ public final class OverlayService extends Service {
     // ------------------------------------------------------------------
 
     private void buildPanel() {
-        panelView = LayoutInflater.from(this)
+        panelView = getOverlayInflater()
                 .inflate(R.layout.overlay_panel, null);
 
         panelParams = new WindowManager.LayoutParams(
@@ -411,7 +421,7 @@ public final class OverlayService extends Service {
                 });
     }
 
-    private void bindSwitch(SwitchCompat s, String key, boolean def,
+    private void bindSwitch(Switch s, String key, boolean def,
                             final Runnable onChange) {
         s.setOnCheckedChangeListener(null);
         s.setChecked(settings.getBoolean(key, def));
@@ -464,7 +474,7 @@ public final class OverlayService extends Service {
     // ------------------------------------------------------------------
 
     private void buildCrosshair() {
-        crosshairView = LayoutInflater.from(this)
+        crosshairView = getOverlayInflater()
                 .inflate(R.layout.overlay_crosshair, null);
         crosshairParams = new WindowManager.LayoutParams(
                 WindowManager.LayoutParams.MATCH_PARENT,
@@ -478,7 +488,7 @@ public final class OverlayService extends Service {
     }
 
     private void buildFov() {
-        fovView = LayoutInflater.from(this)
+        fovView = getOverlayInflater()
                 .inflate(R.layout.overlay_fov, null);
         fovParams = new WindowManager.LayoutParams(
                 WindowManager.LayoutParams.MATCH_PARENT,
@@ -492,7 +502,7 @@ public final class OverlayService extends Service {
     }
 
     private void buildHud() {
-        hudView = LayoutInflater.from(this)
+        hudView = getOverlayInflater()
                 .inflate(R.layout.overlay_hud, null);
         hudParams = new WindowManager.LayoutParams(
                 WindowManager.LayoutParams.WRAP_CONTENT,
@@ -552,4 +562,4 @@ public final class OverlayService extends Service {
         applyFovWindow();
         applyHudWindow();
     }
-    }
+            }
