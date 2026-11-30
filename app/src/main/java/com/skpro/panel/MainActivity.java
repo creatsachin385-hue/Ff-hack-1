@@ -1,31 +1,41 @@
 package com.skpro.panel;
 
+import android.Manifest;
+import android.content.ActivityNotFoundException;
 import android.content.Intent;
+import android.content.pm.PackageManager;
 import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
+import android.os.Build;
 import android.os.Bundle;
 import android.provider.Settings;
 import android.view.View;
 import android.widget.Button;
 import android.widget.TextView;
+import android.widget.Toast;
 
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.core.content.ContextCompat;
 
-import com.skpro.panel.prefs.PrefsKeys;
-import com.skpro.panel.privilege.FeatureGate;
+import com.skpro.panel.panel.OverlayService;
 import com.skpro.panel.privilege.PrivilegeTier;
-import com.skpro.panel.privilege.ShizukuBridge;
 import com.skpro.panel.privilege.TierDetector;
-import com.skpro.panel.util.Logger;
+import com.skpro.panel.ui.ThemeManager;
 
 import java.text.SimpleDateFormat;
 import java.util.Date;
 import java.util.Locale;
 
+/**
+ * Entry screen: shows live privilege tier, honest capability matrix and
+ * quick actions. When overlay permission is available the floating
+ * panel service is started automatically; the notification stays as the
+ * manual show/hide/stop control surface.
+ */
 public class MainActivity extends AppCompatActivity {
 
-    private static final String TAG = "MainActivity";
+    private static final int REQ_POST_NOTIFICATIONS = 100;
+    private static final String SHIZUKU_PKG = "moe.shizuku.privileged.api";
 
     private View tierDot;
     private TextView tierValue;
@@ -36,7 +46,9 @@ public class MainActivity extends AppCompatActivity {
     private Button btnShizuku;
     private Button btnOverlaySettings;
 
-    private PrivilegeTier currentTier = PrivilegeTier.NONE;
+    private boolean lastKnownOverlayGranted = false;
+    private final SimpleDateFormat clock =
+            new SimpleDateFormat("HH:mm:ss", Locale.US);
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -52,157 +64,123 @@ public class MainActivity extends AppCompatActivity {
         btnShizuku = findViewById(R.id.btnShizuku);
         btnOverlaySettings = findViewById(R.id.btnOverlaySettings);
 
+        requestNotificationPermissionIfNeeded();
+
         btnRecheck.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                recheck();
-            }
+            @Override public void onClick(View v) { runTierCheck(); }
         });
-
         btnShizuku.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                openShizuku();
-            }
+            @Override public void onClick(View v) { openOrInstallShizuku(); }
         });
-
         btnOverlaySettings.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                openOverlaySettings();
-            }
+            @Override public void onClick(View v) { openOverlaySettings(); }
         });
 
-        recheck();
+        lastKnownOverlayGranted = Settings.canDrawOverlays(this);
+        if (lastKnownOverlayGranted && !OverlayService.isRunning()) {
+            OverlayService.start(this);
+        }
+
+        runTierCheck();
     }
 
     @Override
     protected void onResume() {
         super.onResume();
-        recheck();
-    }
-
-    private void recheck() {
-        TierDetector.reset();
-        currentTier = TierDetector.detect(true);
-        updateTierUI(currentTier);
-
-        SkProApp.get().prefs().putString(PrefsKeys.LAST_TIER, currentTier.label());
-        SkProApp.get().prefs().putLong(PrefsKeys.LAST_TIER_MS, System.currentTimeMillis());
-    }
-
-    private void updateTierUI(PrivilegeTier tier) {
-        int color;
-        String label;
-        String desc;
-
-        switch (tier) {
-            case ROOT:
-                color = ContextCompat.getColor(this, R.color.tier_root);
-                label = getString(R.string.tier_root);
-                desc = getString(R.string.desc_root);
-                break;
-            case SHIZUKU:
-                color = ContextCompat.getColor(this, R.color.tier_shizuku);
-                label = getString(R.string.tier_shizuku);
-                desc = getString(R.string.desc_shizuku);
-                break;
-            default:
-                color = ContextCompat.getColor(this, R.color.tier_none);
-                label = getString(R.string.tier_none);
-                desc = getString(R.string.desc_none);
-                break;
+        boolean granted = Settings.canDrawOverlays(this);
+        // Grant just happened (user came back from system settings):
+        // bring the panel up without pressing anything.
+        if (granted && !lastKnownOverlayGranted && !OverlayService.isRunning()) {
+            OverlayService.start(this);
         }
+        lastKnownOverlayGranted = granted;
+    }
+
+    private void requestNotificationPermissionIfNeeded() {
+        if (Build.VERSION.SDK_INT >= 33
+                && ContextCompat.checkSelfPermission(this,
+                        Manifest.permission.POST_NOTIFICATIONS)
+                        != PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(
+                    new String[]{Manifest.permission.POST_NOTIFICATIONS},
+                    REQ_POST_NOTIFICATIONS);
+        }
+    }
+
+    private void runTierCheck() {
+        btnRecheck.setEnabled(false);
+        tierLastCheck.setText("Checking…");
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                TierDetector.reset();
+                final PrivilegeTier tier = TierDetector.detect(true);
+                runOnUiThread(new Runnable() {
+                    @Override
+                    public void run() {
+                        btnRecheck.setEnabled(true);
+                        renderTier(tier);
+                    }
+                });
+            }
+        }, "skpro-tier-check").start();
+    }
+
+    private void renderTier(PrivilegeTier tier) {
+        final PrivilegeTier t = tier == null ? PrivilegeTier.NONE : tier;
+        final int accent = ThemeManager.tierColor(t);
 
         GradientDrawable dot = new GradientDrawable();
         dot.setShape(GradientDrawable.OVAL);
-        dot.setColor(color);
-        int sizePx = Math.round(14f * getResources().getDisplayMetrics().density);
-        dot.setSize(sizePx, sizePx);
+        dot.setColor(accent);
         tierDot.setBackground(dot);
 
-        tierValue.setText(label);
-        tierValue.setTextColor(color);
-        tierDescription.setText(desc);
+        tierValue.setText(label(t));
+        tierValue.setTextColor(accent);
+        tierDescription.setText(description(t));
+        tierLastCheck.setText("Last check: " + clock.format(new Date()));
+        capabilitiesText.setText(buildCapabilities(t));
 
-        String time = new SimpleDateFormat("HH:mm:ss", Locale.US)
-                .format(new Date(System.currentTimeMillis()));
-        tierLastCheck.setText(getString(R.string.last_check_fmt, time));
+        btnShizuku.setVisibility(t.atLeast(PrivilegeTier.SHIZUKU)
+                ? View.GONE : View.VISIBLE);
+    }
 
-        capabilitiesText.setText(buildCapabilities(tier));
-
-        if (tier.atLeast(PrivilegeTier.SHIZUKU)) {
-            btnShizuku.setVisibility(View.GONE);
-        } else if (ShizukuBridge.isInstalled(this)) {
-            btnShizuku.setVisibility(View.VISIBLE);
-            btnShizuku.setText(R.string.btn_shizuku);
-        } else {
-            btnShizuku.setVisibility(View.VISIBLE);
-            btnShizuku.setText(R.string.btn_shizuku_install);
+    private static String label(PrivilegeTier t) {
+        switch (t) {
+            case ROOT:    return "ROOT";
+            case SHIZUKU: return "SHIZUKU";
+            default:      return "BASIC";
         }
     }
 
-    private String buildCapabilities(PrivilegeTier tier) {
+    private static String description(PrivilegeTier t) {
+        switch (t) {
+            case ROOT:
+                return "Full privilege: root memory ESP + native aim + all overlays.";
+            case SHIZUKU:
+                return "Shell access via Shizuku: memory ESP + permission auto-grants.";
+            default:
+                return "No shell access: overlay tools + screen ESP only.";
+        }
+    }
+
+    private String buildCapabilities(PrivilegeTier t) {
         StringBuilder sb = new StringBuilder();
-        appendLine(sb, "OK", "Crosshair overlay");
-        appendLine(sb, "OK", "FOV circle");
-        appendLine(sb, "OK", "Aim trainer");
-        appendLine(sb, "OK", "Performance HUD (native metrics)");
-        appendLine(sb, "OK", "Screen ESP (MediaProjection)");
-        appendLine(sb, "OK", "Accessibility aim (touch injection)");
-
-        if (FeatureGate.isEnabled(tier, FeatureGate.Feature.OVERLAY_AUTO_GRANT)) {
-            appendLine(sb, "OK", "Overlay auto-grant");
-            appendLine(sb, "OK", "Battery whitelist + notification grant");
-        } else {
-            appendLine(sb, "--", "Overlay auto-grant (needs Shizuku)");
-        }
-
-        if (FeatureGate.isEnabled(tier, FeatureGate.Feature.SHIZUKU_MEMORY_ESP)) {
-            appendLine(sb, "OK", "Shizuku memory ESP (device-dependent)");
-        } else {
-            appendLine(sb, "--", "Shizuku memory ESP (needs Shizuku)");
-        }
-
-        if (FeatureGate.isEnabled(tier, FeatureGate.Feature.ROOT_MEMORY_ESP)) {
-            appendLine(sb, "OK", "Root memory ESP (native)");
-            appendLine(sb, "OK", "Offscreen + world-space data");
-            appendLine(sb, "OK", "Native input aim (low latency)");
-        } else {
-            appendLine(sb, "--", "Root memory ESP (needs root)");
-        }
-
-        return sb.toString().trim();
+        add(sb, "Custom Crosshair", true);
+        add(sb, "FOV Circle", true);
+        add(sb, "Device HUD", true);
+        add(sb, "Screen ESP (MediaProjection)", true);
+        add(sb, "Overlay Auto-Grant", t.atLeast(PrivilegeTier.SHIZUKU));
+        add(sb, "Battery Whitelist", t.atLeast(PrivilegeTier.SHIZUKU));
+        add(sb, "Accessibility Auto-Enable", t.atLeast(PrivilegeTier.SHIZUKU));
+        add(sb, "Shizuku Memory ESP", t.atLeast(PrivilegeTier.SHIZUKU));
+        add(sb, "Root Memory ESP", t == PrivilegeTier.ROOT);
+        add(sb, "Firebase VIP Login", true);
+        return sb.toString();
     }
 
-    private void appendLine(StringBuilder sb, String mark, String text) {
-        sb.append('[').append(mark).append(']').append(' ').append(text).append('\n');
-    }
-
-    private void openShizuku() {
-        if (ShizukuBridge.isInstalled(this)) {
-            Intent i = getPackageManager().getLaunchIntentForPackage(
-                    ShizukuBridge.SHIZUKU_PKG);
-            if (i != null) {
-                i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-                startActivity(i);
-            } else {
-                Logger.w(TAG, "shizuku launch intent null");
-            }
-        } else {
-            try {
-                Intent i = new Intent(Intent.ACTION_VIEW,
-                        Uri.parse("market://details?id=" + ShizukuBridge.SHIZUKU_PKG));
-                i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-                startActivity(i);
-            } catch (Throwable t) {
-                Intent i = new Intent(Intent.ACTION_VIEW,
-                        Uri.parse("https://play.google.com/store/apps/details?id="
-                                + ShizukuBridge.SHIZUKU_PKG));
-                i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-                startActivity(i);
-            }
-        }
+    private static void add(StringBuilder sb, String name, boolean ok) {
+        sb.append(ok ? "[OK] " : "[--] ").append(name).append('\n');
     }
 
     private void openOverlaySettings() {
@@ -210,8 +188,31 @@ public class MainActivity extends AppCompatActivity {
             Intent i = new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
                     Uri.parse("package:" + getPackageName()));
             startActivity(i);
-        } catch (Throwable t) {
-            Logger.e(TAG, "overlay settings intent failed: " + t.getMessage());
+        } catch (Exception e) {
+            Toast.makeText(this,
+                    "Overlay settings unavailable", Toast.LENGTH_SHORT).show();
         }
     }
-}
+
+    private void openOrInstallShizuku() {
+        try {
+            Intent launch = getPackageManager()
+                    .getLaunchIntentForPackage(SHIZUKU_PKG);
+            if (launch != null) {
+                startActivity(launch);
+                return;
+            }
+            try {
+                startActivity(new Intent(Intent.ACTION_VIEW,
+                        Uri.parse("market://details?id=" + SHIZUKU_PKG)));
+            } catch (ActivityNotFoundException e) {
+                startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(
+                        "https://play.google.com/store/apps/details?id="
+                                + SHIZUKU_PKG)));
+            }
+        } catch (Exception e) {
+            Toast.makeText(this,
+                    "Could not open Shizuku", Toast.LENGTH_SHORT).show();
+        }
+    }
+            }
