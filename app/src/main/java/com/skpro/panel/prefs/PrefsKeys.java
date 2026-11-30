@@ -1,56 +1,37 @@
 package com.skpro.panel.prefs;
 
+/**
+ * Every persisted setting key used by SK PRO PANEL. Grouped by feature.
+ * Values live in one SharedPreferences file so the overlay service can
+ * restore the exact panel state after process death.
+ */
 public final class PrefsKeys {
 
-    private PrefsKeys() {}
+    public static final String FILE = "skpro_settings";
 
-    // Tier
-    public static final String LAST_TIER          = "tier.last";
-    public static final String LAST_TIER_MS       = "tier.last_ms";
-
-    // Overlay position / state
-    public static final String OVERLAY_X          = "overlay.x";
-    public static final String OVERLAY_Y          = "overlay.y";
-    public static final String OVERLAY_EXPANDED   = "overlay.expanded";
+    // Overlay panel window position (persisted drag position)
+    public static final String PANEL_X = "overlay_panel_x";
+    public static final String PANEL_Y = "overlay_panel_y";
 
     // Crosshair
-    public static final String XHAIR_ENABLED      = "xhair.enabled";
-    public static final String XHAIR_STYLE        = "xhair.style";
-    public static final String XHAIR_COLOR        = "xhair.color";
-    public static final String XHAIR_SIZE_DP      = "xhair.size_dp";
-    public static final String XHAIR_THICKNESS_PX = "xhair.thickness_px";
-    public static final String XHAIR_GAP_PX       = "xhair.gap_px";
+    public static final String CROSSHAIR_ENABLED = "crosshair_enabled";
+    public static final String CROSSHAIR_STYLE = "crosshair_style";
+    public static final String CROSSHAIR_COLOR = "crosshair_color";
+    public static final String CROSSHAIR_SIZE_DP = "crosshair_size_dp";
+    public static final String CROSSHAIR_THICKNESS_DP = "crosshair_thickness_dp";
+    public static final String CROSSHAIR_GAP_DP = "crosshair_gap_dp";
 
-    // FOV
-    public static final String FOV_ENABLED        = "fov.enabled";
-    public static final String FOV_RADIUS_DP      = "fov.radius_dp";
-    public static final String FOV_COLOR          = "fov.color";
-    public static final String FOV_THICKNESS_PX   = "fov.thickness_px";
-    public static final String FOV_FILL_ALPHA     = "fov.fill_alpha";
+    // FOV circle
+    public static final String FOV_ENABLED = "fov_enabled";
+    public static final String FOV_RADIUS_DP = "fov_radius_dp";
+    public static final String FOV_COLOR = "fov_color";
+    public static final String FOV_FILL_ALPHA = "fov_fill_alpha";
 
-    // HUD
-    public static final String HUD_ENABLED        = "hud.enabled";
-    public static final String HUD_SHOW_DEVICE    = "hud.show_device";
-    public static final String HUD_SHOW_APP_FPS   = "hud.show_app_fps";
-    public static final String HUD_SHOW_RAM       = "hud.show_ram";
-    public static final String HUD_SHOW_BATTERY   = "hud.show_battery";
+    // Device HUD
+    public static final String HUD_ENABLED = "hud_enabled";
 
-    // ESP
-    public static final String ESP_ENABLED        = "esp.enabled";
-    public static final String ESP_BOX_COLOR      = "esp.box_color";
-    public static final String ESP_MAX_DIST       = "esp.max_dist";
-    public static final String ESP_SHOW_DISTANCE  = "esp.show_distance";
+    // Screen ESP — key reserved now, window wiring lands with the esp package
+    public static final String ESP_ENABLED = "esp_enabled";
 
-    // Aim
-    public static final String AIM_ENABLED        = "aim.enabled";
-    public static final String AIM_RATE_MS        = "aim.rate_ms";
-    public static final String AIM_HEAD_SHOT      = "aim.head_shot";
-
-    // Session
-    public static final String LICENSE_EMAIL      = "license.email";
-    public static final String LICENSE_LAST_OK_MS = "license.last_ok_ms";
-    public static final String LICENSE_DEVICE_ID  = "license.device_id";
-
-    // Media projection
-    public static final String MEDIAPROJ_LAST_OK  = "mediaproj.last_ok";
-  }
+    private PrefsKeys() { }
+}
