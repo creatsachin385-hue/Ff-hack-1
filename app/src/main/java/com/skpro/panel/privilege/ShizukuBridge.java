@@ -8,13 +8,41 @@ import com.skpro.panel.util.Logger;
 import java.io.BufferedReader;
 import java.io.InputStream;
 import java.io.InputStreamReader;
+import java.lang.reflect.Method;
 
 public final class ShizukuBridge {
 
     private static final String TAG = "ShizukuBridge";
     public static final String SHIZUKU_PKG = "moe.shizuku.privileged.api";
 
+    private static volatile Method newProcessMethod;
+
     private ShizukuBridge() {}
+
+    // Shizuku.newProcess is private in api 13.1.5 — reflective access.
+    // Library classes are bundled in our APK, reflection is unrestricted there.
+    // Signature: newProcess(String[] cmd, String[] env, String cwd)
+    private static Process newRemoteProcess(String[] cmd) throws Exception {
+        Method m = newProcessMethod;
+        if (m == null) {
+            synchronized (ShizukuBridge.class) {
+                m = newProcessMethod;
+                if (m == null) {
+                    Class<?> c = Class.forName("rikka.shizuku.Shizuku");
+                    try {
+                        m = c.getDeclaredMethod("newProcess",
+                                String[].class, String[].class, String.class);
+                    } catch (NoSuchMethodException e) {
+                        m = c.getMethod("newProcess",
+                                String[].class, String[].class, String.class);
+                    }
+                    m.setAccessible(true);
+                    newProcessMethod = m;
+                }
+            }
+        }
+        return (Process) m.invoke(null, cmd, null, null);
+    }
 
     public static boolean isInstalled(Context ctx) {
         try {
@@ -63,7 +91,7 @@ public final class ShizukuBridge {
         Process p = null;
         try {
             String[] command = new String[] { "sh", "-c", cmd };
-            p = rikka.shizuku.Shizuku.newProcess(command, null, null);
+            p = newRemoteProcess(command);
             String out = readAll(p.getInputStream());
             String err = readAll(p.getErrorStream());
             int code = p.waitFor();
@@ -83,7 +111,7 @@ public final class ShizukuBridge {
     }
 
     public static Process newProcess(String[] cmd) throws Exception {
-        return rikka.shizuku.Shizuku.newProcess(cmd, null, null);
+        return newRemoteProcess(cmd);
     }
 
     public static boolean grantOverlay(String pkg) {
@@ -133,4 +161,4 @@ public final class ShizukuBridge {
         }
         return sb.toString();
     }
-}
+                            }
