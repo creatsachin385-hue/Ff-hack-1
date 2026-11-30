@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">SK PRO PANEL</string>
+
+    <string name="tier_label">PRIVILEGE TIER</string>
+    <string name="tier_none">NONE</string>
+    <string name="tier_shizuku">SHIZUKU</string>
+    <string name="tier_root">ROOT</string>
+
+    <string name="desc_none">Limited mode. Overlay features and screen engine available. Enable Shizuku or root for memory features.</string>
+    <string name="desc_shizuku">Shizuku detected. Permission auto-grant, shell memory reads, and dumpsys metrics available.</string>
+    <string name="desc_root">Root detected. Full memory access. Native ESP and world-space data enabled.</string>
+
+    <string name="btn_recheck">RE-CHECK TIER</string>
+    <string name="btn_shizuku">OPEN SHIZUKU</string>
+    <string name="btn_shizuku_install">INSTALL SHIZUKU</string>
+    <string name="btn_overlay_settings">OVERLAY SETTINGS</string>
+
+    <string name="capabilities_header">CAPABILITIES</string>
+    <string name="actions_header">ACTIONS</string>
+    <string name="last_check_fmt">Last checked: %1$s</string>
+
+    <string name="accessibility_description">SK PRO touch assist</string>
+
+    <!-- Overlay (used from C2 onwards) -->
+    <string name="overlay_notif_title">SK PRO PANEL running</string>
+    <string name="overlay_notif_text">Tap to open panel settings</string>
+    <string name="overlay_notif_channel">skpro_overlay</string>
+    <string name="overlay_notif_channel_name">Overlay service</string>
+</resources>
