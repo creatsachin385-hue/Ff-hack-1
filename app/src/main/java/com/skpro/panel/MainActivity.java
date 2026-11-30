@@ -40,9 +40,8 @@ import java.util.Locale;
 
 /**
  * Entry screen: live privilege tier, honest capability matrix, quick
- * actions, panel status line and a crash viewer. Shizuku permission is
- * requested in-app via Shizuku.requestPermission — opening the Shizuku
- * app alone never grants anything.
+ * actions, panel status line and a crash/error viewer. Shizuku
+ * permission is requested in-app via Shizuku.requestPermission.
  */
 public class MainActivity extends AppCompatActivity {
 
@@ -74,6 +73,8 @@ public class MainActivity extends AppCompatActivity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         setContentView(R.layout.activity_main);
+
+        CrashReporter.AppHolder.set(this);
 
         tierDot = findViewById(R.id.tierDot);
         tierValue = findViewById(R.id.tierValue);
@@ -128,7 +129,7 @@ public class MainActivity extends AppCompatActivity {
         runTierCheck();
         updatePanelStatus();
         // Service start is async — re-check once it has had time to bind.
-        mainHandler.postDelayed(statusRecheck, 2000);
+        mainHandler.postDelayed(statusRecheck, 2500);
     }
 
     @Override
@@ -151,22 +152,28 @@ public class MainActivity extends AppCompatActivity {
     }
 
     /**
-     * Honest panel state line: RUNNING / STARTING / BLOCKED. STARTING
-     * that never flips to RUNNING means the service crashed — the crash
-     * file then holds the exact stack trace.
+     * Persistent, honest panel state line: RUNNING / STARTING / BLOCKED
+     * / ERROR. ERROR never disappears on its own — the user can read
+     * the failure at leisure and tap VIEW LAST CRASH for the trace.
      */
     private void updatePanelStatus() {
         if (panelStatus == null) return;
         boolean overlay = Settings.canDrawOverlays(this);
         boolean running = OverlayService.isRunning();
-        if (overlay && running) {
+        String error = OverlayService.lastError;
+
+        if (error != null) {
+            panelStatus.setText("PANEL: ERROR — " + error
+                    + "\nTap VIEW LAST CRASH for details, then RECHECK TIER");
+            panelStatus.setTextColor(0xFFDC143C);
+        } else if (overlay && running) {
             panelStatus.setText("PANEL: RUNNING — floating panel is active");
             panelStatus.setTextColor(0xFF2ECC71);
         } else if (overlay) {
             panelStatus.setText("PANEL: STARTING — service is launching…");
             panelStatus.setTextColor(0xFFFFA726);
             mainHandler.removeCallbacks(statusRecheck);
-            mainHandler.postDelayed(statusRecheck, 2000);
+            mainHandler.postDelayed(statusRecheck, 2500);
         } else {
             panelStatus.setText(
                     "PANEL: BLOCKED — tap OVERLAY SETTINGS and allow");
@@ -201,8 +208,6 @@ public class MainActivity extends AppCompatActivity {
     private void runTierCheck() {
         btnRecheck.setEnabled(false);
         tierLastCheck.setText("Checking…");
-        // Fire the Shizuku grant dialog if the binder is alive but the
-        // permission is missing; the result listener re-runs this check.
         tryShizukuRequest();
         new Thread(new Runnable() {
             @Override
@@ -214,6 +219,7 @@ public class MainActivity extends AppCompatActivity {
                     public void run() {
                         btnRecheck.setEnabled(true);
                         renderTier(tier);
+                        updatePanelStatus();
                     }
                 });
             }
@@ -291,12 +297,13 @@ public class MainActivity extends AppCompatActivity {
         int pad = ThemeManager.dpi(this, 16);
         tv.setPadding(pad, pad, pad, pad);
         tv.setText(log == null ? "(unreadable)" : log);
+        tv.setTextIsSelectable(true);
 
         ScrollView sv = new ScrollView(this);
         sv.addView(tv);
 
         new AlertDialog.Builder(this)
-                .setTitle("Last crash")
+                .setTitle("Last crash / error")
                 .setView(sv)
                 .setPositiveButton("COPY",
                         new DialogInterface.OnClickListener() {
@@ -312,7 +319,7 @@ public class MainActivity extends AppCompatActivity {
                     public void onClick(DialogInterface d, int w) {
                         CrashReporter.clear(MainActivity.this);
                         Toast.makeText(MainActivity.this,
-                                "Crash log deleted", Toast.LENGTH_SHORT).show();
+                                "Log deleted", Toast.LENGTH_SHORT).show();
                     }
                 })
                 .show();
