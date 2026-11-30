@@ -1,0 +1,8 @@
+-keep class com.skpro.panel.** { *; }
+-keep class rikka.shizuku.** { *; }
+-keep class com.google.firebase.** { *; }
+-keepattributes *Annotation*
+-keepattributes Signature
+-keepclassmembers enum * { *; }
+-dontwarn rikka.shizuku.**
+-nativeclasses class com.skpro.panel.memory.MemoryBridge { *; }
