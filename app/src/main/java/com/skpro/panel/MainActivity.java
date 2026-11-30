@@ -2,18 +2,27 @@ package com.skpro.panel;
 
 import android.Manifest;
 import android.content.ActivityNotFoundException;
+import android.content.ClipData;
+import android.content.ClipboardManager;
+import android.content.Context;
+import android.content.DialogInterface;
 import android.content.Intent;
 import android.content.pm.PackageManager;
+import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
 import android.provider.Settings;
 import android.view.View;
 import android.widget.Button;
+import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
 
+import androidx.appcompat.app.AlertDialog;
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.core.content.ContextCompat;
 
@@ -21,34 +30,45 @@ import com.skpro.panel.panel.OverlayService;
 import com.skpro.panel.privilege.PrivilegeTier;
 import com.skpro.panel.privilege.TierDetector;
 import com.skpro.panel.ui.ThemeManager;
+import com.skpro.panel.util.CrashReporter;
+
+import rikka.shizuku.Shizuku;
 
 import java.text.SimpleDateFormat;
 import java.util.Date;
 import java.util.Locale;
 
 /**
- * Entry screen: shows live privilege tier, honest capability matrix and
- * quick actions. When overlay permission is available the floating
- * panel service is started automatically; the notification stays as the
- * manual show/hide/stop control surface.
+ * Entry screen: live privilege tier, honest capability matrix, quick
+ * actions, panel status line and a crash viewer. Shizuku permission is
+ * requested in-app via Shizuku.requestPermission — opening the Shizuku
+ * app alone never grants anything.
  */
 public class MainActivity extends AppCompatActivity {
 
     private static final int REQ_POST_NOTIFICATIONS = 100;
+    private static final int SHIZUKU_REQUEST_CODE = 10001;
     private static final String SHIZUKU_PKG = "moe.shizuku.privileged.api";
 
     private View tierDot;
     private TextView tierValue;
     private TextView tierDescription;
     private TextView tierLastCheck;
+    private TextView panelStatus;
     private TextView capabilitiesText;
     private Button btnRecheck;
     private Button btnShizuku;
     private Button btnOverlaySettings;
+    private Button btnCrash;
 
     private boolean lastKnownOverlayGranted = false;
+    private final Handler mainHandler = new Handler(Looper.getMainLooper());
     private final SimpleDateFormat clock =
             new SimpleDateFormat("HH:mm:ss", Locale.US);
+
+    private final Runnable statusRecheck = new Runnable() {
+        @Override public void run() { updatePanelStatus(); }
+    };
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -59,21 +79,45 @@ public class MainActivity extends AppCompatActivity {
         tierValue = findViewById(R.id.tierValue);
         tierDescription = findViewById(R.id.tierDescription);
         tierLastCheck = findViewById(R.id.tierLastCheck);
+        panelStatus = findViewById(R.id.panelStatus);
         capabilitiesText = findViewById(R.id.capabilitiesText);
         btnRecheck = findViewById(R.id.btnRecheck);
         btnShizuku = findViewById(R.id.btnShizuku);
         btnOverlaySettings = findViewById(R.id.btnOverlaySettings);
+        btnCrash = findViewById(R.id.btnCrash);
 
         requestNotificationPermissionIfNeeded();
+
+        // Must be registered before any requestPermission call.
+        Shizuku.addRequestPermissionResultListener(
+                new Shizuku.OnRequestPermissionResultListener() {
+                    @Override
+                    public void onRequestPermissionResult(
+                            int requestCode, int grantResult) {
+                        if (requestCode == SHIZUKU_REQUEST_CODE
+                                && grantResult
+                                        == PackageManager.PERMISSION_GRANTED) {
+                            TierDetector.reset();
+                            runTierCheck();
+                        }
+                    }
+                });
 
         btnRecheck.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) { runTierCheck(); }
         });
         btnShizuku.setOnClickListener(new View.OnClickListener() {
-            @Override public void onClick(View v) { openOrInstallShizuku(); }
+            @Override public void onClick(View v) {
+                if (!tryShizukuRequest()) {
+                    openOrInstallShizuku();
+                }
+            }
         });
         btnOverlaySettings.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) { openOverlaySettings(); }
+        });
+        btnCrash.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) { showCrashDialog(); }
         });
 
         lastKnownOverlayGranted = Settings.canDrawOverlays(this);
@@ -82,6 +126,9 @@ public class MainActivity extends AppCompatActivity {
         }
 
         runTierCheck();
+        updatePanelStatus();
+        // Service start is async — re-check once it has had time to bind.
+        mainHandler.postDelayed(statusRecheck, 2000);
     }
 
     @Override
@@ -94,6 +141,37 @@ public class MainActivity extends AppCompatActivity {
             OverlayService.start(this);
         }
         lastKnownOverlayGranted = granted;
+        updatePanelStatus();
+    }
+
+    @Override
+    protected void onDestroy() {
+        mainHandler.removeCallbacks(statusRecheck);
+        super.onDestroy();
+    }
+
+    /**
+     * Honest panel state line: RUNNING / STARTING / BLOCKED. STARTING
+     * that never flips to RUNNING means the service crashed — the crash
+     * file then holds the exact stack trace.
+     */
+    private void updatePanelStatus() {
+        if (panelStatus == null) return;
+        boolean overlay = Settings.canDrawOverlays(this);
+        boolean running = OverlayService.isRunning();
+        if (overlay && running) {
+            panelStatus.setText("PANEL: RUNNING — floating panel is active");
+            panelStatus.setTextColor(0xFF2ECC71);
+        } else if (overlay) {
+            panelStatus.setText("PANEL: STARTING — service is launching…");
+            panelStatus.setTextColor(0xFFFFA726);
+            mainHandler.removeCallbacks(statusRecheck);
+            mainHandler.postDelayed(statusRecheck, 2000);
+        } else {
+            panelStatus.setText(
+                    "PANEL: BLOCKED — tap OVERLAY SETTINGS and allow");
+            panelStatus.setTextColor(0xFFDC143C);
+        }
     }
 
     private void requestNotificationPermissionIfNeeded() {
@@ -107,9 +185,25 @@ public class MainActivity extends AppCompatActivity {
         }
     }
 
+    /** In-app Shizuku permission request. True when a dialog was shown. */
+    private boolean tryShizukuRequest() {
+        try {
+            if (Shizuku.pingBinder()
+                    && Shizuku.checkSelfPermission()
+                            != PackageManager.PERMISSION_GRANTED) {
+                Shizuku.requestPermission(SHIZUKU_REQUEST_CODE);
+                return true;
+            }
+        } catch (Throwable ignored) { }
+        return false;
+    }
+
     private void runTierCheck() {
         btnRecheck.setEnabled(false);
         tierLastCheck.setText("Checking…");
+        // Fire the Shizuku grant dialog if the binder is alive but the
+        // permission is missing; the result listener re-runs this check.
+        tryShizukuRequest();
         new Thread(new Runnable() {
             @Override
             public void run() {
@@ -181,6 +275,60 @@ public class MainActivity extends AppCompatActivity {
 
     private static void add(StringBuilder sb, String name, boolean ok) {
         sb.append(ok ? "[OK] " : "[--] ").append(name).append('\n');
+    }
+
+    private void showCrashDialog() {
+        if (!CrashReporter.hasCrash(this)) {
+            Toast.makeText(this,
+                    "No crash recorded", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        final String log = CrashReporter.readLast(this);
+
+        TextView tv = new TextView(this);
+        tv.setTypeface(Typeface.MONOSPACE);
+        tv.setTextSize(11f);
+        int pad = ThemeManager.dpi(this, 16);
+        tv.setPadding(pad, pad, pad, pad);
+        tv.setText(log == null ? "(unreadable)" : log);
+
+        ScrollView sv = new ScrollView(this);
+        sv.addView(tv);
+
+        new AlertDialog.Builder(this)
+                .setTitle("Last crash")
+                .setView(sv)
+                .setPositiveButton("COPY",
+                        new DialogInterface.OnClickListener() {
+                    @Override
+                    public void onClick(DialogInterface d, int w) {
+                        copyToClipboard(log);
+                    }
+                })
+                .setNeutralButton("CLOSE", null)
+                .setNegativeButton("DELETE",
+                        new DialogInterface.OnClickListener() {
+                    @Override
+                    public void onClick(DialogInterface d, int w) {
+                        CrashReporter.clear(MainActivity.this);
+                        Toast.makeText(MainActivity.this,
+                                "Crash log deleted", Toast.LENGTH_SHORT).show();
+                    }
+                })
+                .show();
+    }
+
+    private void copyToClipboard(String s) {
+        if (s == null) return;
+        try {
+            ClipboardManager cm = (ClipboardManager)
+                    getSystemService(Context.CLIPBOARD_SERVICE);
+            if (cm != null) {
+                cm.setPrimaryClip(
+                        ClipData.newPlainText("skpro_crash", s));
+                Toast.makeText(this, "Copied", Toast.LENGTH_SHORT).show();
+            }
+        } catch (Exception ignored) { }
     }
 
     private void openOverlaySettings() {
