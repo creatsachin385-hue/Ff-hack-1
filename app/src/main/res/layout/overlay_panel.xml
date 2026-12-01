@@ -52,8 +52,6 @@
         android:layout_marginBottom="10dp"
         android:background="#33FFFFFF" />
 
-    <!-- Framework Switch: null-safe in service-inflated overlay windows,
-         unlike appcompat SwitchCompat which can NPE in onMeasure here. -->
     <Switch
         android:id="@+id/swCrosshair"
         android:layout_width="match_parent"
@@ -100,7 +98,16 @@
         android:textColor="#F5F5F5"
         android:textSize="13sp"
         android:thumbTint="#DC143C"
-        android:trackTint="#33FFFFFF"
+        android:trackTint="#33FFFFFF" />
+
+    <TextView
+        android:id="@+id/espStatus"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:fontFamily="monospace"
+        android:paddingTop="2dp"
+        android:textColor="#9E9E9E"
+        android:textSize="10sp"
         android:visibility="gone" />
 
     <TextView
