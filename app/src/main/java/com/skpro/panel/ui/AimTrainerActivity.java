@@ -288,7 +288,7 @@ public class AimTrainerActivity extends Activity {
         super.onActivityResult(requestCode, resultCode, data);
         if (requestCode == REQ_SCREEN_CONSENT) {
             if (resultCode == RESULT_OK && data != null) {
-                EspConsentHolder.put(requestCode, resultCode, data);
+                EspConsentHolder.put(resultCode, data);
                 screenCard.setStatus("SCREEN ACCESS GRANTED (this session)", true);
             } else {
                 screenCard.setStatus("SCREEN ACCESS DENIED", false);
