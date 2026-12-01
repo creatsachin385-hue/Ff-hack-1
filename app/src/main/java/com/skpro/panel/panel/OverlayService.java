@@ -23,6 +23,7 @@ import android.view.View;
 import android.view.WindowManager;
 import android.widget.CompoundButton;
 import android.widget.Switch;
+import android.widget.TextView;
 import android.widget.Toast;
 
 import androidx.core.app.NotificationCompat;
@@ -30,6 +31,14 @@ import androidx.core.content.ContextCompat;
 
 import com.skpro.panel.MainActivity;
 import com.skpro.panel.R;
+import com.skpro.panel.esp.EspConfig;
+import com.skpro.panel.esp.EspConsentHolder;
+import com.skpro.panel.esp.EspEngine;
+import com.skpro.panel.esp.EspEngineFactory;
+import com.skpro.panel.esp.EspRenderer;
+import com.skpro.panel.esp.EspState;
+import com.skpro.panel.esp.EspTarget;
+import com.skpro.panel.esp.ScreenEspEngine;
 import com.skpro.panel.panel.privilege.PermissionAutoGrant;
 import com.skpro.panel.prefs.PrefsKeys;
 import com.skpro.panel.prefs.SettingsRepository;
@@ -42,18 +51,23 @@ import com.skpro.panel.ui.PerformanceHud;
 import com.skpro.panel.ui.ThemeManager;
 import com.skpro.panel.util.CrashReporter;
 
+import java.util.List;
+
 /**
  * Owns every TYPE_APPLICATION_OVERLAY window the panel shows: the
- * control panel itself, the custom crosshair, the FOV circle and the
- * device-only performance HUD. Reads all state from SettingsRepository
- * so toggles and drag position survive process death.
+ * control panel itself, the custom crosshair, the FOV circle, the
+ * device-only performance HUD and the ESP renderer.
  *
- * Overlay layouts are inflated through an explicitly themed context and
- * use only framework widgets plus our custom views: appcompat widgets
- * like SwitchCompat crash in onMeasure when inflated from a service
- * context without the AppCompat view factory (documented StaticLayout
- * NPE). Failures are never silent — every caught exception goes to
- * CrashReporter.record and lastError for MainActivity to render.
+ * ESP lifecycle: the switch arms the engine chain via
+ * EspEngineFactory.startBest on a worker thread. The MediaProjection
+ * consent result arrives through EspConsentHolder (granted in
+ * MainActivity). On Android 14+ the service upgrades its foreground
+ * type to specialUse|mediaProjection only while the ESP engine is
+ * active, then reverts — a mediaProjection-typed FGS without a live
+ * projection is killed by the system after a timeout.
+ *
+ * Failures are never silent: caught exceptions go to CrashReporter and
+ * lastError; engine state changes render in the panel's espStatus line.
  */
 public final class OverlayService extends Service {
 
@@ -77,13 +91,26 @@ public final class OverlayService extends Service {
     private View crosshairView;
     private View fovView;
     private View hudView;
+    private View espView;
+    private EspRenderer espRenderer;
 
     private WindowManager.LayoutParams panelParams;
     private WindowManager.LayoutParams crosshairParams;
     private WindowManager.LayoutParams fovParams;
     private WindowManager.LayoutParams hudParams;
+    private WindowManager.LayoutParams espParams;
 
     private boolean windowsBuilt = false;
+
+    private Switch swEsp;
+    private TextView espStatus;
+
+    private EspConfig espConfig;
+    private volatile EspEngine espEngine;
+    private volatile boolean espStarting = false;
+    private Runnable espToggleRunnable;
+
+    private int fgsTypes = ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE;
 
     // drag bookkeeping
     private int dragStartX;
@@ -120,6 +147,7 @@ public final class OverlayService extends Service {
         wm = (WindowManager) getSystemService(WINDOW_SERVICE);
         settings = SettingsRepository.get(this);
         mainHandler = new Handler(Looper.getMainLooper());
+        espConfig = new EspConfig();
         goForeground();
         ensureWindows();
     }
@@ -130,12 +158,13 @@ public final class OverlayService extends Service {
                 (intent == null || intent.getAction() == null)
                         ? ACTION_START : intent.getAction();
 
-        // startForegroundService callers require startForeground within 5s;
-        // re-issue so SHOW/HIDE actions from the notification stay legal.
+        // Re-issue with the CURRENT type set so ESP's mediaProjection
+        // type survives SHOW/HIDE notification actions.
         goForeground();
 
         switch (action) {
             case ACTION_STOP:
+                stopEspInternal();
                 stopServiceGracefully();
                 return START_NOT_STICKY;
             case ACTION_HIDE_PANEL:
@@ -152,6 +181,7 @@ public final class OverlayService extends Service {
 
     @Override
     public void onDestroy() {
+        stopEspInternal();
         removeAllWindows();
         running = false;
         super.onDestroy();
@@ -174,11 +204,16 @@ public final class OverlayService extends Service {
 
         Notification notif = buildNotification(channelId);
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-            startForeground(NOTIF_ID, notif,
-                    ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE);
+            startForeground(NOTIF_ID, notif, fgsTypes);
         } else {
             startForeground(NOTIF_ID, notif);
         }
+    }
+
+    private void setFgsTypes(int types) {
+        if (fgsTypes == types) return;
+        fgsTypes = types;
+        goForeground();
     }
 
     private Notification buildNotification(String channelId) {
@@ -214,7 +249,6 @@ public final class OverlayService extends Service {
     // Window lifecycle
     // ------------------------------------------------------------------
 
-    /** Themed inflater: service context + our AppCompat theme wrapper. */
     private LayoutInflater getOverlayInflater() {
         return LayoutInflater.from(
                 new ContextThemeWrapper(this, R.style.Theme_SkPro));
@@ -233,10 +267,6 @@ public final class OverlayService extends Service {
         buildWindows();
     }
 
-    /**
-     * If Shizuku is live we can grant SYSTEM_ALERT_WINDOW through the
-     * shell without ever sending the user to system settings.
-     */
     private void attemptAutoGrantThenBuild() {
         if (!PermissionAutoGrant.canAutoGrant(this)) {
             setFailure("no overlay permission and no Shizuku to auto-grant");
@@ -292,6 +322,7 @@ public final class OverlayService extends Service {
             buildCrosshair();
             buildFov();
             buildHud();
+            buildEsp();
             windowsBuilt = true;
             lastError = null;
             refreshTierBadge();
@@ -323,6 +354,7 @@ public final class OverlayService extends Service {
         removeIfAttached(crosshairView);
         removeIfAttached(fovView);
         removeIfAttached(hudView);
+        removeIfAttached(espView);
         windowsBuilt = false;
     }
 
@@ -334,8 +366,8 @@ public final class OverlayService extends Service {
         }
     }
 
-    /** Adds, updates or removes a window based on its enabled flag. */
-    private void syncWindow(View v, WindowManager.LayoutParams p, boolean enabled) {
+    private void syncWindow(View v, WindowManager.LayoutParams p,
+                            boolean enabled) {
         boolean attached = v.getParent() != null;
         if (enabled && !attached) {
             wm.addView(v, p);
@@ -407,7 +439,13 @@ public final class OverlayService extends Service {
                 PrefsKeys.HUD_ENABLED, false, new Runnable() {
                     @Override public void run() { applyHudWindow(); }
                 });
-        // swEsp intentionally unbound: engine lands in Chunk 3.
+
+        swEsp = panelView.findViewById(R.id.swEsp);
+        espStatus = panelView.findViewById(R.id.espStatus);
+        espToggleRunnable = new Runnable() {
+            @Override public void run() { applyEspWindow(); }
+        };
+        bindSwitch(swEsp, PrefsKeys.ESP_ENABLED, false, espToggleRunnable);
 
         panelView.findViewById(R.id.btnHide).setOnClickListener(
                 new View.OnClickListener() {
@@ -416,6 +454,7 @@ public final class OverlayService extends Service {
         panelView.findViewById(R.id.btnPanelClose).setOnClickListener(
                 new View.OnClickListener() {
                     @Override public void onClick(View v) {
+                        stopEspInternal();
                         stopServiceGracefully();
                     }
                 });
@@ -432,6 +471,21 @@ public final class OverlayService extends Service {
                             CompoundButton buttonView, boolean isChecked) {
                         settings.setBoolean(key, isChecked);
                         onChange.run();
+                    }
+                });
+    }
+
+    /** Re-sets the ESP switch without re-triggering the toggle. */
+    private void setSwitchQuiet(Switch s, boolean checked) {
+        s.setOnCheckedChangeListener(null);
+        s.setChecked(checked);
+        s.setOnCheckedChangeListener(
+                new CompoundButton.OnCheckedChangeListener() {
+                    @Override
+                    public void onCheckedChanged(
+                            CompoundButton buttonView, boolean isChecked) {
+                        settings.setBoolean(PrefsKeys.ESP_ENABLED, isChecked);
+                        if (espToggleRunnable != null) espToggleRunnable.run();
                     }
                 });
     }
@@ -561,5 +615,170 @@ public final class OverlayService extends Service {
         applyCrosshairWindow();
         applyFovWindow();
         applyHudWindow();
+        applyEspWindow();
     }
+
+    // ------------------------------------------------------------------
+    // ESP window + engine
+    // ------------------------------------------------------------------
+
+    private void buildEsp() {
+        espView = getOverlayInflater()
+                .inflate(R.layout.overlay_esp, null);
+        espRenderer = new EspRenderer(this);
+        View container = espView.findViewById(R.id.espContainer);
+        if (container instanceof android.view.ViewGroup) {
+            ((android.view.ViewGroup) container).addView(espRenderer,
+                    new android.view.ViewGroup.LayoutParams(
+                            android.view.ViewGroup.LayoutParams.MATCH_PARENT,
+                            android.view.ViewGroup.LayoutParams.MATCH_PARENT));
+        }
+        espParams = new WindowManager.LayoutParams(
+                WindowManager.LayoutParams.MATCH_PARENT,
+                WindowManager.LayoutParams.MATCH_PARENT,
+                WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
+                        | WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
+                        | WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+                PixelFormat.TRANSLUCENT);
+        espParams.gravity = Gravity.TOP | Gravity.START;
+    }
+
+    private final EspEngine.Listener espListener = new EspEngine.Listener() {
+        @Override
+        public void onTargets(EspEngine engine, List<EspTarget> targets) {
+            if (engine != espEngine || espRenderer == null) return;
+            if (engine instanceof ScreenEspEngine) {
+                ScreenEspEngine se = (ScreenEspEngine) engine;
+                final int fw = se.getFrameWidth();
+                final int fh = se.getFrameHeight();
+                if (fw > 0 && fh > 0) espRenderer.setFrameSize(fw, fh);
             }
+            espRenderer.setTargets(targets);
+        }
+
+        @Override
+        public void onStateChanged(final EspEngine engine,
+                                   final EspState state,
+                                   final String reason) {
+            mainHandler.post(new Runnable() {
+                @Override
+                public void run() {
+                    setEspStatusText("ESP: " + engine.getName()
+                            + " " + state.name() + " — " + reason);
+                    if (state == EspState.FAILED) {
+                        stopEspInternal();
+                        settings.setBoolean(PrefsKeys.ESP_ENABLED, false);
+                        if (swEsp != null) setSwitchQuiet(swEsp, false);
+                        syncWindow(espView, espParams, false);
+                        Toast.makeText(OverlayService.this,
+                                "ESP stopped: " + reason,
+                                Toast.LENGTH_LONG).show();
+                        setFgsTypes(
+                                ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE);
+                    }
+                }
+            });
+        }
+    };
+
+    private void applyEspWindow() {
+        if (!windowsBuilt) return;
+        boolean enabled = settings.getBoolean(PrefsKeys.ESP_ENABLED, false);
+        if (enabled && espEngine == null && !espStarting) {
+            armEsp();
+        } else if (!enabled && (espEngine != null || espStarting)) {
+            stopEspInternal();
+            setFgsTypes(ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE);
+        }
+        syncWindow(espView, espParams, enabled);
+    }
+
+    private void armEsp() {
+        if (!EspConsentHolder.hasConsent()) {
+            settings.setBoolean(PrefsKeys.ESP_ENABLED, false);
+            if (swEsp != null) setSwitchQuiet(swEsp, false);
+            setEspStatusText("ESP: consent needed — open SK PRO PANEL");
+            Toast.makeText(this,
+                    "Screen ESP needs capture consent — open the app once",
+                    Toast.LENGTH_LONG).show();
+            syncWindow(espView, espParams, false);
+            return;
+        }
+        espStarting = true;
+        setEspStatusText("ESP: starting engine chain…");
+        setFgsTypes(ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
+                | ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION);
+
+        final EspConfig cfg = espConfig;
+        final EspEngine.Listener listener = espListener;
+        final int code = EspConsentHolder.getCode();
+        final Intent data = EspConsentHolder.getData();
+
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                // Hand consent to the screen engine before the factory
+                // walks the chain (screen engine is chain member 1-2).
+                for (EspEngine e : EspEngineFactory.createChain(
+                        OverlayService.this)) {
+                    if (e instanceof ScreenEspEngine) {
+                        ((ScreenEspEngine) e).setConsent(code, data);
+                    }
+                }
+                final EspEngine started =
+                        EspEngineFactory.startBest(
+                                OverlayService.this, cfg, listener);
+                mainHandler.post(new Runnable() {
+                    @Override
+                    public void run() {
+                        espStarting = false;
+                        espEngine = started;
+                        if (started == null) {
+                            settings.setBoolean(PrefsKeys.ESP_ENABLED, false);
+                            if (swEsp != null) setSwitchQuiet(swEsp, false);
+                            setEspStatusText(
+                                    "ESP: no engine could start on this tier");
+                            syncWindow(espView, espParams, false);
+                            setFgsTypes(ServiceInfo
+                                    .FOREGROUND_SERVICE_TYPE_SPECIAL_USE);
+                        } else {
+                            setEspStatusText("ESP: "
+                                    + started.getName() + " armed");
+                        }
+                    }
+                });
+            }
+        }, "skpro-esp-arm").start();
+    }
+
+    private void stopEspInternal() {
+        final EspEngine e = espEngine;
+        espEngine = null;
+        espStarting = false;
+        if (e != null) {
+            new Thread(new Runnable() {
+                @Override
+                public void run() {
+                    try {
+                        e.stop();
+                    } catch (Throwable ignored) { }
+                }
+            }, "skpro-esp-stop").start();
+        }
+        if (espRenderer != null) {
+            espRenderer.setTargets(null);
+        }
+        setEspStatusText(null);
+    }
+
+    private void setEspStatusText(String s) {
+        if (espStatus == null) return;
+        if (s == null || s.length() == 0) {
+            espStatus.setVisibility(View.GONE);
+        } else {
+            espStatus.setVisibility(View.VISIBLE);
+            espStatus.setText(s);
+        }
+    }
+    }
