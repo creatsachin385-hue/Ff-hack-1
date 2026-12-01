@@ -103,4 +103,64 @@ public final class RootEspEngine extends EspEngine {
     // ------------------------------------------------------------------
 
     /** Runs one command through su; returns stdout ("", never null). */
-    private static String 
+    private static String runSu(final String cmd, final long timeoutMs) {
+        Process p = null;
+        Thread killer = null;
+        try {
+            p = Runtime.getRuntime().exec(new String[]{"su", "-c", cmd});
+            final Process fp = p;
+            killer = new Thread(new Runnable() {
+                @Override
+                public void run() {
+                    try {
+                        Thread.sleep(timeoutMs);
+                    } catch (InterruptedException e) {
+                        return;
+                    }
+                    try {
+                        fp.destroy();
+                    } catch (Throwable ignored) { }
+                }
+            }, "skpro-su-watchdog");
+            killer.setDaemon(true);
+            killer.start();
+
+            BufferedReader r = null;
+            try {
+                r = new BufferedReader(new InputStreamReader(
+                        p.getInputStream(), "UTF-8"));
+                final StringBuilder sb = new StringBuilder();
+                String line;
+                while ((line = r.readLine()) != null) {
+                    sb.append(line).append('\n');
+                    if (sb.length() > MAX_OUT_BYTES) break;
+                }
+                return sb.toString();
+            } finally {
+                if (r != null) {
+                    try { r.close(); } catch (Exception ignored) { }
+                }
+            }
+        } catch (Throwable t) {
+            return "";
+        } finally {
+            if (killer != null) killer.interrupt();
+            if (p != null) {
+                try { p.destroy(); } catch (Throwable ignored) { }
+            }
+        }
+    }
+
+    private static String firstToken(String s) {
+        if (s == null) return "";
+        final String t = s.trim();
+        final int sp = t.indexOf(' ');
+        return sp < 0 ? t : t.substring(0, sp);
+    }
+
+    private static String firstLine(String s) {
+        if (s == null) return "";
+        final int nl = s.indexOf('\n');
+        return nl < 0 ? s.trim() : s.substring(0, nl).trim();
+    }
+            }
