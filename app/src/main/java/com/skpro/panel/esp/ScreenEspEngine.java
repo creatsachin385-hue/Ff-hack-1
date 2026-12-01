@@ -45,6 +45,16 @@ public final class ScreenEspEngine extends EspEngine {
         return EspTarget.SOURCE_SCREEN;
     }
 
+    /** Captured frame width in px — renderer uses it for scaling. */
+    public int getFrameWidth() {
+        return holder == null ? 0 : holder.getWidthPx();
+    }
+
+    /** Captured frame height in px — renderer uses it for scaling. */
+    public int getFrameHeight() {
+        return holder == null ? 0 : holder.getHeightPx();
+    }
+
     @Override
     protected boolean onStart(final Context ctx, final EspConfig cfg) {
         if (consentCode == null || consentData == null) {
@@ -122,4 +132,4 @@ public final class ScreenEspEngine extends EspEngine {
         detector = null;
         config = null;
     }
-  }
+    }
