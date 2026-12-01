@@ -228,4 +228,4 @@ public final class ScreenEspDetector {
     private static float clamp01(float f) {
         return f < 0f ? 0f : (f > 1f ? 1f : f);
     }
-            }
+                    }
