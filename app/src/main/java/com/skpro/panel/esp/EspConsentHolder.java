@@ -49,4 +49,4 @@ public final class EspConsentHolder {
         data = null;
         grantedAtMs = 0L;
     }
-  }
+}
