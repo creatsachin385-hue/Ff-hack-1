@@ -58,8 +58,22 @@ public final class ScreenCaptureHolder {
         errorListener = l;
     }
 
-    public String getLastError() {
+        public String getLastError() {
         return lastError;
+    }
+
+    /** Current captured frame width in pixels (0 = none yet). */
+    public int getWidthPx() {
+        synchronized (frameLock) {
+            return frameWidth;
+        }
+    }
+
+    /** Current captured frame height in pixels (0 = none yet). */
+    public int getHeightPx() {
+        synchronized (frameLock) {
+            return frameHeight;
+        }
     }
 
     /** True while projection + reader are alive. */
