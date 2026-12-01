@@ -10,6 +10,7 @@ import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
+import android.media.projection.MediaProjectionManager;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
@@ -26,7 +27,10 @@ import androidx.appcompat.app.AlertDialog;
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.core.content.ContextCompat;
 
+import com.skpro.panel.esp.EspConsentHolder;
 import com.skpro.panel.panel.OverlayService;
+import com.skpro.panel.prefs.PrefsKeys;
+import com.skpro.panel.prefs.SettingsRepository;
 import com.skpro.panel.privilege.PrivilegeTier;
 import com.skpro.panel.privilege.TierDetector;
 import com.skpro.panel.ui.ThemeManager;
@@ -41,11 +45,15 @@ import java.util.Locale;
 /**
  * Entry screen: live privilege tier, honest capability matrix, quick
  * actions, panel status line and a crash/error viewer. Shizuku
- * permission is requested in-app via Shizuku.requestPermission.
+ * permission is requested in-app; the MediaProjection consent for the
+ * screen ESP engine is requested here whenever ESP is enabled but no
+ * valid consent exists (the service itself cannot show the system
+ * consent dialog).
  */
 public class MainActivity extends AppCompatActivity {
 
     private static final int REQ_POST_NOTIFICATIONS = 100;
+    private static final int REQ_ESP_CONSENT = 200;
     private static final int SHIZUKU_REQUEST_CODE = 10001;
     private static final String SHIZUKU_PKG = "moe.shizuku.privileged.api";
 
@@ -61,6 +69,7 @@ public class MainActivity extends AppCompatActivity {
     private Button btnCrash;
 
     private boolean lastKnownOverlayGranted = false;
+    private boolean espConsentDialogShowing = false;
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
     private final SimpleDateFormat clock =
             new SimpleDateFormat("HH:mm:ss", Locale.US);
@@ -143,6 +152,7 @@ public class MainActivity extends AppCompatActivity {
         }
         lastKnownOverlayGranted = granted;
         updatePanelStatus();
+        maybeRequestEspConsent();
     }
 
     @Override
@@ -152,9 +162,51 @@ public class MainActivity extends AppCompatActivity {
     }
 
     /**
+     * Fires the system screen-capture consent dialog when the user has
+     * ESP enabled but no valid consent is held (never granted, or
+     * consumed by the previous session — Android 14+ consent is
+     * single-use). One dialog per resume; no loops.
+     */
+    private void maybeRequestEspConsent() {
+        if (espConsentDialogShowing) return;
+        if (!SettingsRepository.get(this)
+                .getBoolean(PrefsKeys.ESP_ENABLED, false)) return;
+        if (EspConsentHolder.hasConsent()) return;
+        try {
+            MediaProjectionManager mpm =
+                    (MediaProjectionManager) getSystemService(
+                            Context.MEDIA_PROJECTION_SERVICE);
+            if (mpm == null) return;
+            espConsentDialogShowing = true;
+            startActivityForResult(
+                    mpm.createScreenCaptureIntent(), REQ_ESP_CONSENT);
+        } catch (Exception e) {
+            espConsentDialogShowing = false;
+        }
+    }
+
+    @Override
+    protected void onActivityResult(int requestCode, int resultCode,
+                                    Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode == REQ_ESP_CONSENT) {
+            espConsentDialogShowing = false;
+            if (resultCode == RESULT_OK && data != null) {
+                EspConsentHolder.put(resultCode, data);
+                Toast.makeText(this,
+                        "Capture consent granted — toggle Screen ESP in the panel",
+                        Toast.LENGTH_LONG).show();
+            } else {
+                Toast.makeText(this,
+                        "Capture denied — Screen ESP stays off",
+                        Toast.LENGTH_SHORT).show();
+            }
+        }
+    }
+
+    /**
      * Persistent, honest panel state line: RUNNING / STARTING / BLOCKED
-     * / ERROR. ERROR never disappears on its own — the user can read
-     * the failure at leisure and tap VIEW LAST CRASH for the trace.
+     * / ERROR. ERROR never disappears on its own.
      */
     private void updatePanelStatus() {
         if (panelStatus == null) return;
