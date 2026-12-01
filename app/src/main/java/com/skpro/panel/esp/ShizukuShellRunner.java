@@ -19,10 +19,13 @@ import java.util.concurrent.TimeUnit;
 public final class ShizukuShellRunner {
 
     private static final ExecutorService POOL =
-            Executors.newSingleThreadExecutor(r -> {
-                Thread t = new Thread(r, "skpro-shizuku-shell");
-                t.setDaemon(true);
-                return t;
+            Executors.newSingleThreadExecutor(new java.util.concurrent.ThreadFactory() {
+                @Override
+                public Thread newThread(Runnable r) {
+                    Thread t = new Thread(r, "skpro-shizuku-shell");
+                    t.setDaemon(true);
+                    return t;
+                }
             });
 
     private ShizukuShellRunner() { }
@@ -41,7 +44,7 @@ public final class ShizukuShellRunner {
      */
     public static ShellResult run(final String cmd, long timeoutMs) {
         if (!isAvailable()) {
-            return new ShellResult(-1, "", "shizuku not connected");
+            return new ShellResult(-1, "", "shizuku not connected", 0L);
         }
         Future<ShellResult> f = POOL.submit(new Callable<ShellResult>() {
             @Override
@@ -54,7 +57,7 @@ public final class ShizukuShellRunner {
         } catch (Exception e) {
             f.cancel(true);
             return new ShellResult(-1, "",
-                    e.getClass().getSimpleName().toLowerCase());
+                    e.getClass().getSimpleName().toLowerCase(), 0L);
         }
     }
 
@@ -65,4 +68,4 @@ public final class ShizukuShellRunner {
         final int sp = s.indexOf(' ');
         return sp < 0 ? s : s.substring(0, sp);
     }
-      }
+    }
