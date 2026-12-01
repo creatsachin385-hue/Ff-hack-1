@@ -24,8 +24,8 @@ public class SKAccessibilityService extends AccessibilityService {
     private static volatile Handler gestureHandler = null;
     private static volatile HandlerThread gestureThread = null;
 
-    private static final GestureDescription.GestureResultCallback RESULT_CB =
-            new GestureDescription.GestureResultCallback() {
+    private static final AccessibilityService.GestureResultCallback RESULT_CB =
+            new AccessibilityService.GestureResultCallback() {
                 @Override
                 public void onCompleted(GestureDescription gesture) {
                     Log.d(TAG, "gesture completed");
@@ -108,4 +108,4 @@ public class SKAccessibilityService extends AccessibilityService {
     public void onInterrupt() {
         // nothing to interrupt — no event stream in use
     }
-          }
+                 }
