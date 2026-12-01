@@ -273,4 +273,4 @@ public final class ScreenCaptureHolder {
             try { l.onCaptureError(msg); } catch (Throwable ignored) { }
         }
     }
-          }
+        }
